@@ -8,12 +8,28 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "local.navette.android"
-        minSdk = 31
+        minSdk = 34
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
     }
-    buildFeatures { compose = true }
+    buildTypes {
+        debug {
+            // Installs beside the release from ObtainX, never over it.
+            applicationIdSuffix = ".debug"
+            resValue("string", "app_name", "Navette debug")
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            resValue("string", "app_name", "Navette")
+        }
+    }
+    buildFeatures {
+        compose = true
+        resValues = true
+    }
 }
 
 dependencies {

@@ -1,0 +1,293 @@
+package local.navette.android
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import local.navette.sync.Options
+import local.navette.sync.Progress
+import local.navette.sync.WebDav
+import local.navette.sync.included
+import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** What a pair is doing, for the screens and the notification. */
+data class PairStatus(
+    val state: State = State.Idle,
+    val lastSync: Long = 0,
+    val error: String = "",
+    val done: Int = 0,
+    val total: Int = 0,
+    val path: String = "",
+) {
+    enum class State { Idle, Listing, Syncing, Error, Stopped, Paused, Offline }
+}
+
+/**
+ * Runs every pair like the desktop daemon: syncs a few seconds after local changes settle,
+ * checks the server on the pair's interval, and once more when the network comes back.
+ */
+object Hub {
+    private lateinit var app: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _config = MutableStateFlow(Config())
+    val config: StateFlow<Config> = _config
+    private val _status = MutableStateFlow<Map<String, PairStatus>>(emptyMap())
+    val status: StateFlow<Map<String, PairStatus>> = _status
+    private val _online = MutableStateFlow(true)
+    val online: StateFlow<Boolean> = _online
+    private val workers = mutableMapOf<String, Worker>()
+    private var watching = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    fun appContext(): Context = app
+
+    fun init(context: Context) {
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        Journal.init(app)
+        _config.value = Store.load(app)
+        _status.value = _config.value.pairs.associate { it.name to PairStatus(if (it.paused) PairStatus.State.Paused else PairStatus.State.Idle) }
+    }
+
+    /** Called by the service: watch every pair and the network. */
+    @Synchronized
+    fun startWatching() {
+        if (watching) return
+        watching = true
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                val now = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (now && !_online.value) {
+                    _online.value = true
+                    syncAll()
+                } else {
+                    _online.value = now
+                }
+            }
+
+            override fun onLost(network: Network) {
+                _online.value = false
+            }
+        }
+        _online.value = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        connectivity.registerDefaultNetworkCallback(callback)
+        networkCallback = callback
+        Trash.purge(app)
+        rebuild()
+    }
+
+    @Synchronized
+    fun stopWatching() {
+        watching = false
+        networkCallback?.let { app.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        networkCallback = null
+        workers.values.forEach { it.stop() }
+        workers.clear()
+    }
+
+    /** Workers for the current pairs: new ones start, removed or changed ones stop. */
+    @Synchronized
+    private fun rebuild() {
+        val pairs = _config.value.pairs.associateBy { it.name }
+        for ((name, worker) in workers.toMap()) {
+            if (pairs[name] != worker.pair) {
+                worker.stop()
+                workers.remove(name)
+            }
+        }
+        if (!watching) return
+        for (pair in pairs.values) {
+            if (pair.paused || pair.name in workers) continue
+            workers[pair.name] = Worker(pair).also { it.start() }
+        }
+    }
+
+    private fun setStatus(name: String, change: (PairStatus) -> PairStatus) =
+        _status.update { it + (name to change(it[name] ?: PairStatus())) }
+
+    fun syncNow(name: String, force: Boolean = false) {
+        val pair = _config.value.pairs.firstOrNull { it.name == name } ?: return
+        (synchronized(this) { workers[name] } ?: Worker(pair)).request(0, force)
+    }
+
+    fun syncAll() = _config.value.pairs.filter { !it.paused }.forEach { syncNow(it.name) }
+
+    @Synchronized
+    fun saveConfig(change: (Config) -> Config) {
+        val config = change(_config.value)
+        Store.save(app, config)
+        _config.value = config
+        _status.update { status ->
+            config.pairs.associate { pair ->
+                val old = status[pair.name] ?: PairStatus()
+                pair.name to when {
+                    pair.paused -> old.copy(state = PairStatus.State.Paused)
+                    old.state == PairStatus.State.Paused -> old.copy(state = PairStatus.State.Idle)
+                    else -> old
+                }
+            }
+        }
+        rebuild()
+    }
+
+    fun setPaused(name: String, paused: Boolean) =
+        saveConfig { c -> c.copy(pairs = c.pairs.map { if (it.name == name) it.copy(paused = paused) else it }) }
+
+    fun savePair(previousName: String?, pair: SyncPair) {
+        saveConfig { c ->
+            val others = c.pairs.filter { it.name != previousName && it.name != pair.name }
+            c.copy(pairs = (others + pair).sortedBy { it.name.lowercase() })
+        }
+        if (previousName != null && previousName != pair.name) {
+            Store.stateDir(app, previousName).renameTo(Store.stateDir(app, pair.name))
+        }
+        syncNow(pair.name)
+    }
+
+    /** Forgets a pair; its files stay on both sides. */
+    fun removePair(name: String) {
+        saveConfig { c -> c.copy(pairs = c.pairs.filter { it.name != name }) }
+        Store.stateDir(app, name).deleteRecursively()
+        Journal.forget(name)
+    }
+
+    fun saveAccount(account: Account, password: String) {
+        Secrets.store(app, password)
+        saveConfig { it.copy(account = account) }
+        syncAll()
+    }
+
+    fun include(pair: SyncPair): (String) -> Boolean = { included(it, pair.hidden, pair.ignore) }
+
+    /** One pair's watcher, timers and runs. */
+    private class Worker(val pair: SyncPair) {
+        private var watcher: Watcher? = null
+        private var periodic: Job? = null
+        private var debounce: Job? = null
+        private val running = AtomicBoolean(false)
+        @Volatile private var dirty = false
+
+        fun start() {
+            watcher = Watcher(File(pair.local), include(pair)) { changed() }.also { it.start() }
+            periodic = scope.launch {
+                while (isActive) {
+                    delay(pair.interval * 1000L)
+                    request(0)
+                }
+            }
+            request(0)
+        }
+
+        fun stop() {
+            watcher?.stop()
+            periodic?.cancel()
+            debounce?.cancel()
+        }
+
+        private fun changed() {
+            if (running.get()) dirty = true else request(3) // let a burst of saves settle first
+        }
+
+        @Synchronized
+        fun request(seconds: Int, force: Boolean = false) {
+            debounce?.cancel()
+            debounce = scope.launch {
+                delay(seconds * 1000L)
+                scope.launch { runSync(force) } // not cancelled by the next request
+            }
+        }
+
+        private fun runSync(force: Boolean) {
+            if (!running.compareAndSet(false, true)) {
+                dirty = true
+                return
+            }
+            try {
+                sync(force)
+            } finally {
+                running.set(false)
+            }
+            if (dirty) {
+                // Files written by the sync itself show up as changes; another run settles them.
+                dirty = false
+                request(3)
+            }
+        }
+
+        private fun sync(force: Boolean) {
+            val name = pair.name
+            val account = _config.value.account
+            val password = Secrets.load(app)
+            if (account == null || password == null) {
+                setStatus(name) { it.copy(state = PairStatus.State.Error, error = "No account: sign in first.") }
+                return
+            }
+            if (!_online.value) {
+                setStatus(name) { it.copy(state = PairStatus.State.Offline) }
+                return
+            }
+            val stateDir = Store.stateDir(app, name)
+            val remote = WebDav(account.urlFor(pair.remote), account.user, password, include(pair))
+                .apply { useListingCache(File(stateDir, "listing.json")) }
+            val report = local.navette.sync.run(File(pair.local), stateDir, remote, Options(
+                include = include(pair),
+                allowMassDelete = force,
+                trash = { file, path -> Trash.move(app, name, file, path) },
+                progress = { p ->
+                    setStatus(name) {
+                        it.copy(state = if (p.phase == Progress.Phase.Listing) PairStatus.State.Listing else PairStatus.State.Syncing,
+                            done = p.done, total = p.total, path = p.path)
+                    }
+                },
+            ))
+            Journal.add(name, report.events)
+            setStatus(name) {
+                when {
+                    report.massDelete -> it.copy(state = PairStatus.State.Stopped, error = report.error)
+                    report.error.isNotEmpty() -> it.copy(state = PairStatus.State.Error, error = report.error)
+                    else -> it.copy(state = PairStatus.State.Idle, error = "", lastSync = System.currentTimeMillis())
+                }.copy(done = 0, total = 0, path = "")
+            }
+            if (report.error.isNotEmpty() && !report.massDelete && pair.interval > 30) request(30)
+        }
+    }
+}
+
+/**
+ * Files deleted on the server leave this phone through Navette's trash, in the app's folder
+ * on shared storage (Android/data/local.navette.android/files/Trash), kept for 30 days.
+ */
+object Trash {
+    private const val DAYS = 30L
+
+    fun folder(context: Context) = File(context.getExternalFilesDir(null), "Trash")
+
+    fun move(context: Context, pair: String, file: File, path: String): Boolean {
+        if (!file.exists()) return false
+        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss"))
+        val target = File(folder(context), "$stamp/$pair/$path")
+        target.parentFile?.mkdirs()
+        if (file.renameTo(target)) return true
+        return runCatching { file.copyTo(target, overwrite = true); file.delete() }.getOrDefault(false)
+    }
+
+    fun purge(context: Context) {
+        val limit = System.currentTimeMillis() - DAYS * 24 * 3600 * 1000
+        folder(context).listFiles()?.filter { it.lastModified() < limit }?.forEach { it.deleteRecursively() }
+    }
+}
