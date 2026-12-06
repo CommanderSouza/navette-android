@@ -35,8 +35,10 @@ Android and AndroidX libraries.
    **notifications** (for the status).
 3. Add a folder with **+**: choose the folder on the phone and the folder on the server.
 
-The home screen lists the pairs with their state and the latest activity; a pair's screen
-syncs it now, pauses or resumes it, forces past the mass-delete guard, and shows its history.
+The home screen shows what Navette is doing (with a progress bar while it syncs), the pairs,
+and the activity, file by file as it happens, grouped by day and coloured by kind. A pair's
+screen syncs it now, pauses or resumes it, forces past the mass-delete guard, and shows its
+history. The app follows Material 3 Expressive in the phone's own colours.
 
 ## Installing
 
@@ -54,6 +56,10 @@ gradle testDebugUnitTest   # the sync engine, in memory and against tests/webdav
 gradle assembleDebug       # app/build/outputs/apk/debug, installs as local.navette.android.debug
 ```
 
+`fish tools/release.fish` publishes the version set in `app/build.gradle.kts`: it runs the
+tests, builds the APK signed with the release key from `~/.secrets`, tags it and attaches it to
+a release on Disroot and Codeberg.
+
 The sync engine (`app/src/main/java/local/navette/sync`) is a port of the desktop's
 `src/sync.cpp`. A change to the sync rules is made in both projects.
 
@@ -70,5 +76,6 @@ Thanks to these open source projects:
 - [Navette](https://git.disroot.org/souzaricardo/navette) (GPL-3.0-or-later): the sync engine and its rules, ported from C++, and the test WebDAV server.
 - [Nextcloud desktop client](https://github.com/nextcloud/desktop) (GPL-2.0-or-later): the model for Navette's always-on two-way sync.
 - [OkHttp](https://github.com/square/okhttp) (Apache-2.0): the HTTP client behind WebDAV.
-- [Jetpack Compose and AndroidX](https://github.com/androidx/androidx) (Apache-2.0): the interface, Material 3 and its icons.
+- [Jetpack Compose and AndroidX](https://github.com/androidx/androidx) (Apache-2.0): the interface, with Material 3 Expressive.
+- [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0): the icons, in their Rounded style.
 - [Kotlin coroutines](https://github.com/Kotlin/kotlinx.coroutines) (Apache-2.0): the background work.

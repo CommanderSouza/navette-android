@@ -249,13 +249,13 @@ object Hub {
                 allowMassDelete = force,
                 trash = { file, path -> Trash.move(app, name, file, path) },
                 progress = { p ->
+                    p.event?.let { Journal.add(name, listOf(it)) } // live, file by file
                     setStatus(name) {
                         it.copy(state = if (p.phase == Progress.Phase.Listing) PairStatus.State.Listing else PairStatus.State.Syncing,
                             done = p.done, total = p.total, path = p.path)
                     }
                 },
             ))
-            Journal.add(name, report.events)
             setStatus(name) {
                 when {
                     report.massDelete -> it.copy(state = PairStatus.State.Stopped, error = report.error)
