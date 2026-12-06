@@ -11,9 +11,9 @@
 
 set root (path resolve (status dirname)/..)
 cd $root; or exit 1
-set version (string match -rg 'versionName = "([^"]+)"' < app/build.gradle.kts)
-set tag v$version
-set apk dist/navette-android-$version.apk
+set ver (string match -rg 'versionName = "([^"]+)"' < app/build.gradle.kts)
+set tag v$ver
+set apk dist/navette-android-$ver.apk
 
 if test -n "$(git status --porcelain)"
     echo "Commit everything first." >&2
@@ -37,16 +37,20 @@ mise exec -- $HOME/.local/share/android-sdk/build-tools/37.0.0/apksigner verify 
     exit 1
 end
 
-test $tagged = true; or git tag -a $tag -m "Navette for Android $version"
+test $tagged = true; or git tag -a $tag -m "Navette for Android $ver"
 git push origin main $tag; or exit 1
 
 # Codeberg only ever gets what Disroot has (see the Codeberg mirror rules).
 set cache $HOME/.local/state/codeberg-mirrors/navette-android.git
-test -d $cache; or git clone -q --mirror https://git.disroot.org/souzaricardo/navette-android.git $cache
+if not test -d $cache
+    git clone -q --mirror https://git.disroot.org/souzaricardo/navette-android.git $cache
+    # Codeberg's host keys are kept apart from ~/.ssh, as for every mirror cache.
+    git -C $cache config core.sshCommand "ssh -o UserKnownHostsFile=$HOME/.local/state/codeberg-mirrors/known_hosts -o StrictHostKeyChecking=yes"
+end
 git -C $cache fetch -q --prune origin
-git -C $cache push -q git@codeberg.org:souzaricardo/navette-android.git main $tag
+git -C $cache push -q git@codeberg.org:souzaricardo/navette-android.git main $tag; or exit 1
 
-set notes "Navette for Android $version. Install or update with Obtainium/ObtainX, or download the APK below."
+set notes "Navette for Android $ver. Install or update with Obtainium/ObtainX, or download the APK below."
 for host in git.disroot.org:disroot codeberg.org:codeberg
     set server (string split : $host)[1]
     set token_file $HOME/.secrets/(string split : $host)[2].token
@@ -57,7 +61,7 @@ for host in git.disroot.org:disroot codeberg.org:codeberg
     set api https://$server/api/v1/repos/souzaricardo/navette-android
     set id (curl -sf -X POST $api/releases -H "Authorization: token $(cat $token_file)" \
         -H 'Content-Type: application/json' \
-        -d (printf '{"tag_name":"%s","name":"%s","body":"%s"}' $tag $version $notes) | string match -rg '"id":(\d+)' | head -n 1)
+        -d (printf '{"tag_name":"%s","name":"%s","body":"%s"}' $tag $ver $notes) | string match -rg '"id":(\d+)' | head -n 1)
     if test -z "$id"
         echo "Could not create the release on $server." >&2
         continue
