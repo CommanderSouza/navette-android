@@ -34,6 +34,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import local.navette.sync.Progress
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
@@ -79,6 +82,48 @@ private fun bytes(n: Long) = when {
     n >= 1L shl 30 -> "%.1f GB".format(n / 1073741824.0)
     n >= 1L shl 20 -> "%.1f MB".format(n / 1048576.0)
     else -> "${n / 1024} kB"
+}
+
+private fun emptyText(busy: Boolean) =
+    if (busy) "Nothing needed to move so far:\nthe files match the server" else "Nothing has moved yet"
+
+/** The file being worked on right now, at the top of the activity. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun NowRow(pair: String?, status: PairStatus, shape: Shape, modifier: Modifier = Modifier) {
+    val c = MaterialTheme.colorScheme
+    val (icon, verb) = when (status.action) {
+        Progress.Action.Downloading -> R.drawable.sym_cloud_download_fill1 to "Downloading"
+        Progress.Action.Uploading -> R.drawable.sym_cloud_upload_fill1 to "Uploading"
+        Progress.Action.Merging -> R.drawable.sym_merge to "Merging changes from both sides"
+        Progress.Action.Deleting -> R.drawable.sym_delete_fill1 to "Deleting"
+        Progress.Action.Comparing -> R.drawable.sym_sync to "Comparing with the server"
+        Progress.Action.None -> R.drawable.sym_sync to "Working"
+    }
+    Surface(modifier.fillMaxWidth(), shape = shape, color = c.primaryContainer, contentColor = c.onPrimaryContainer) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(40.dp)) }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(status.path.substringAfterLast('/'), style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Sym(icon, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(verb + transfer(status).replace("\n", " · "), style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    val place = listOfNotNull(pair, status.path.substringBeforeLast('/', "").ifEmpty { null }).joinToString(" › ")
+                    if (place.isNotEmpty()) Text(place, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (status.size >= 1024 * 1024) {
+                Spacer(Modifier.size(10.dp))
+                LinearWavyProgressIndicator({ status.bytes.toFloat() / status.size }, Modifier.fillMaxWidth())
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- home
@@ -144,7 +189,11 @@ fun HomeScreen(go: (Screen) -> Unit) {
                     Modifier.padding(bottom = 2.dp).animateItem()) { go(Screen.Pair(pair.name)) }
             }
             item(key = "activity") { SectionTitle("Activity") }
-            if (log.isEmpty()) item(key = "empty") { Empty(R.drawable.sym_history, "Nothing has moved yet") }
+            val working = config.pairs.mapNotNull { pair -> status[pair.name]?.takeIf { it.state == PairStatus.State.Syncing }?.let { pair.name to it } }
+            working.forEachIndexed { index, (name, now) ->
+                item(key = "now-$name") { NowRow(name.takeIf { config.pairs.size > 1 }, now, segment(index, working.size), Modifier.padding(bottom = 2.dp)) }
+            }
+            if (log.isEmpty()) item(key = "empty") { Empty(R.drawable.sym_history, emptyText(working.isNotEmpty())) }
             activity(context, log, showPair = config.pairs.size > 1, now = now)
         }
     }
@@ -248,7 +297,8 @@ fun PairScreen(name: String, go: (Screen) -> Unit, back: () -> Unit) {
             }
             item(key = "title") { SectionTitle("Activity") }
             val mine = log.filter { it.pair == name }
-            if (mine.isEmpty()) item(key = "empty") { Empty(R.drawable.sym_history, "Nothing has moved yet") }
+            if (state.state == PairStatus.State.Syncing) item(key = "now") { NowRow(null, state, segment(0, 1), Modifier.padding(bottom = 2.dp)) }
+            if (mine.isEmpty()) item(key = "empty") { Empty(R.drawable.sym_history, emptyText(state.state == PairStatus.State.Syncing)) }
             activity(context, mine, showPair = false, now = now, limit = 1000)
         }
     }

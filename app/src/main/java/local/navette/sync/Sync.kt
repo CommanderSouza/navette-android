@@ -62,7 +62,9 @@ data class Progress(
     val event: Event? = null,
     val bytes: Long = 0, // of the file being moved now
     val size: Long = 0,
+    val action: Action = Action.None, // what is being done to it
 ) {
+    enum class Action { None, Comparing, Downloading, Uploading, Merging, Deleting }
     enum class Phase { Listing, Working, Done }
 }
 
@@ -347,14 +349,21 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
         // Saved along the way too, so a run cut short (an update, a reboot) resumes where it was.
         var saved = System.currentTimeMillis()
         plan.forEachIndexed { done, (path, step) ->
-            tell(Progress(Progress.Phase.Working, done, plan.size, path))
+            val action = when (step) {
+                Step.Upload -> Progress.Action.Uploading
+                Step.Download -> Progress.Action.Downloading
+                Step.Both -> if (path in state) Progress.Action.Merging else Progress.Action.Comparing
+                Step.DeleteHere, Step.DeleteThere -> Progress.Action.Deleting
+                else -> Progress.Action.None
+            }
+            tell(Progress(Progress.Phase.Working, done, plan.size, path, action = action))
             // How far a transfer is, at most every half megabyte.
             val size = maxOf(there[path]?.size ?: 0, File(vault, path).length())
             var reported = 0L
             val meter: (Long) -> Unit = { bytes ->
                 if (bytes - reported >= 512 * 1024 || bytes >= size) {
                     reported = bytes
-                    tell(Progress(Progress.Phase.Working, done, plan.size, path, bytes = bytes, size = size))
+                    tell(Progress(Progress.Phase.Working, done, plan.size, path, bytes = bytes, size = size, action = action))
                 }
             }
             val eventsBefore = report.events.size
