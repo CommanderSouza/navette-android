@@ -8,9 +8,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
+import okio.source
 import org.json.JSONArray
 import org.json.JSONObject
 import org.w3c.dom.Element
@@ -218,13 +219,22 @@ class WebDav(url: String, private val user: String, private val password: String
         }
     }
 
-    override fun getFile(path: String, target: File): String {
+    override fun getFile(path: String, target: File, onBytes: (Long) -> Unit): String {
         target.parentFile?.mkdirs()
         try {
             request("GET", path, transfer = true).use { response ->
                 if (response.code != 200) throw IOException("Downloading “$path” failed (${response.code}).")
                 target.outputStream().use { output ->
-                    response.body.byteStream().copyTo(output, 65536)
+                    val input = response.body.byteStream()
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        total += count
+                        onBytes(total)
+                    }
                     output.fd.sync()
                 }
                 return etagOf(response)
@@ -262,12 +272,31 @@ class WebDav(url: String, private val user: String, private val password: String
 
     override fun put(path: String, data: ByteArray, ifMatch: String) = upload(path, { data.toRequestBody() }, ifMatch)
 
-    override fun putFile(path: String, source: File, ifMatch: String) = upload(path, { source.asRequestBody() }, ifMatch)
+    override fun putFile(path: String, source: File, ifMatch: String, onBytes: (Long) -> Unit) =
+        upload(path, { CountingBody(source, onBytes) }, ifMatch)
 
     override fun remove(path: String, ifMatch: String) {
         request("DELETE", path, headers = mapOf("If-Match" to "\"$ifMatch\"")).use {
             if (it.code != 204 && it.code != 200 && it.code != 404) {
                 throw IOException("Deleting “$path” on the server failed (${it.code}).")
+            }
+        }
+    }
+}
+
+/** A file as a request body, streamed from disk, reporting the bytes sent. */
+private class CountingBody(private val file: File, private val onBytes: (Long) -> Unit) : RequestBody() {
+    override fun contentType() = null
+    override fun contentLength() = file.length()
+    override fun writeTo(sink: BufferedSink) {
+        file.source().use { source ->
+            var total = 0L
+            while (true) {
+                val count = source.read(sink.buffer, 65536)
+                if (count < 0) break
+                sink.emit()
+                total += count
+                onBytes(total)
             }
         }
     }

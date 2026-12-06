@@ -27,13 +27,18 @@ interface Remote {
     /** Creates or replaces a file and returns its new ETag; empty [ifMatch] means create only. */
     fun put(path: String, data: ByteArray, ifMatch: String): String
     fun remove(path: String, ifMatch: String)
-    /** Streamed transfers, for files of any size. They return the new ETag. */
-    fun getFile(path: String, target: File): String {
+    /**
+     * Streamed transfers, for files of any size. They return the new ETag and report the bytes
+     * moved so far to [onBytes].
+     */
+    fun getFile(path: String, target: File, onBytes: (Long) -> Unit = {}): String {
         val (data, etag) = get(path)
         writeFile(target, data)
+        onBytes(data.size.toLong())
         return etag
     }
-    fun putFile(path: String, source: File, ifMatch: String): String = put(path, source.readBytes(), ifMatch)
+    fun putFile(path: String, source: File, ifMatch: String, onBytes: (Long) -> Unit = {}): String =
+        put(path, source.readBytes(), ifMatch).also { onBytes(source.length()) }
 }
 
 /** One file action, for the log. */
@@ -55,6 +60,8 @@ data class Progress(
     val total: Int = 0,
     val path: String = "",
     val event: Event? = null,
+    val bytes: Long = 0, // of the file being moved now
+    val size: Long = 0,
 ) {
     enum class Phase { Listing, Working, Done }
 }
@@ -337,8 +344,19 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
         }
         fun partFor(file: File) = File(file.parentFile, file.name + ".navette.part")
 
+        // Saved along the way too, so a run cut short (an update, a reboot) resumes where it was.
+        var saved = System.currentTimeMillis()
         plan.forEachIndexed { done, (path, step) ->
             tell(Progress(Progress.Phase.Working, done, plan.size, path))
+            // How far a transfer is, at most every half megabyte.
+            val size = maxOf(there[path]?.size ?: 0, File(vault, path).length())
+            var reported = 0L
+            val meter: (Long) -> Unit = { bytes ->
+                if (bytes - reported >= 512 * 1024 || bytes >= size) {
+                    reported = bytes
+                    tell(Progress(Progress.Phase.Working, done, plan.size, path, bytes = bytes, size = size))
+                }
+            }
             val eventsBefore = report.events.size
             try {
                 val file = File(vault, path)
@@ -346,7 +364,7 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
                     Step.Upload -> {
                         val r = there[path]
                         val hash = sha256File(file)
-                        val etag = remote.putFile(path, file, r?.etag ?: "")
+                        val etag = remote.putFile(path, file, r?.etag ?: "", meter)
                         state[path] = withStamp(file, hash, etag)
                         saveBaseFile(path, file)
                         report.uploaded++
@@ -356,7 +374,7 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
                         val created = !file.exists()
                         // Into a part file first: a cut connection never leaves half a file in place.
                         val part = partFor(file)
-                        val etag = remote.getFile(path, part)
+                        val etag = remote.getFile(path, part, meter)
                         if (!part.renameTo(file)) throw IOException("could not write ${file.path}")
                         state[path] = withStamp(file, sha256File(file), etag.ifEmpty { there.getValue(path).etag })
                         saveBaseFile(path, file)
@@ -383,7 +401,7 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
                         state.remove(path)
                         File(baseDir, path).delete()
                     }
-                    Step.Both -> both(vault, baseDir, path, file, there.getValue(path), state, report, remote, ::saveBase, ::partFor)
+                    Step.Both -> both(vault, baseDir, path, file, there.getValue(path), state, report, remote, ::saveBase, ::partFor, meter)
                     Step.None -> {}
                 }
             } catch (failure: Exception) {
@@ -393,6 +411,10 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
             }
             tell(Progress(Progress.Phase.Working, done + 1, plan.size, path,
                 if (report.events.size > eventsBefore) report.events.last() else null))
+            if (System.currentTimeMillis() - saved > 10_000) {
+                saveState(stateFile, state)
+                saved = System.currentTimeMillis()
+            }
         }
         saveState(stateFile, state)
         tell(Progress(Progress.Phase.Done, plan.size, plan.size))
@@ -405,12 +427,12 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
 /** A file present on both sides with changes on both (or no history): merge, or keep both. */
 private fun both(
     vault: File, baseDir: File, path: String, file: File, r: RemoteFile, state: MutableMap<String, Entry>, report: Report,
-    remote: Remote, saveBase: (String, ByteArray) -> Unit, partFor: (File) -> File,
+    remote: Remote, saveBase: (String, ByteArray) -> Unit, partFor: (File) -> File, meter: (Long) -> Unit,
 ) {
     if (file.length() > TEXT_LIMIT || r.size > TEXT_LIMIT) {
         // Too big to merge: compare, and keep both when they differ.
         val part = partFor(file)
-        val etag = remote.getFile(path, part).ifEmpty { r.etag }
+        val etag = remote.getFile(path, part, meter).ifEmpty { r.etag }
         if (sha256File(part) == sha256File(file)) {
             part.delete()
             state[path] = withStamp(file, sha256File(file), etag)
@@ -419,7 +441,7 @@ private fun both(
         val copy = conflictName(path)
         if (!part.renameTo(File(vault, copy))) throw IOException("could not write $copy")
         report.events += Event(Event.Kind.Conflict, path, "server version kept as $copy")
-        val newEtag = remote.putFile(path, file, etag)
+        val newEtag = remote.putFile(path, file, etag, meter)
         state[path] = withStamp(file, sha256File(file), newEtag)
         report.conflicts++
         return

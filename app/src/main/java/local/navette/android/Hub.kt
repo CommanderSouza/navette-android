@@ -31,7 +31,13 @@ data class PairStatus(
     val done: Int = 0,
     val total: Int = 0,
     val path: String = "",
+    val bytes: Long = 0, // of the file being moved now
+    val size: Long = 0,
 ) {
+    /** The run's progress, counting the part of the current file already moved. */
+    val fraction: Float?
+        get() = if (total == 0) null else ((done + if (size > 0) bytes.toFloat() / size else 0f) / total).coerceIn(0f, 1f)
+
     enum class State { Idle, Listing, Syncing, Error, Stopped, Paused, Offline }
 }
 
@@ -252,7 +258,7 @@ object Hub {
                     p.event?.let { Journal.add(name, listOf(it)) } // live, file by file
                     setStatus(name) {
                         it.copy(state = if (p.phase == Progress.Phase.Listing) PairStatus.State.Listing else PairStatus.State.Syncing,
-                            done = p.done, total = p.total, path = p.path)
+                            done = p.done, total = p.total, path = p.path, bytes = p.bytes, size = p.size)
                     }
                 },
             ))
@@ -261,7 +267,7 @@ object Hub {
                     report.massDelete -> it.copy(state = PairStatus.State.Stopped, error = report.error)
                     report.error.isNotEmpty() -> it.copy(state = PairStatus.State.Error, error = report.error)
                     else -> it.copy(state = PairStatus.State.Idle, error = "", lastSync = System.currentTimeMillis())
-                }.copy(done = 0, total = 0, path = "")
+                }.copy(done = 0, total = 0, path = "", bytes = 0, size = 0)
             }
             if (report.error.isNotEmpty() && !report.massDelete && pair.interval > 30) request(30)
         }

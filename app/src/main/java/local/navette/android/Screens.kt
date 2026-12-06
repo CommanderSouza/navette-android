@@ -62,13 +62,23 @@ private fun heroOf(pair: SyncPair, status: PairStatus, now: Long, named: Boolean
         pair.paused -> Hero(Mood.Paused, "Paused", "Navette is not watching ${if (named) pair.name else "this folder"}.", null)
         status.state == PairStatus.State.Listing -> Hero(Mood.Busy, "Checking$name", "Looking for changes on both sides", null)
         status.state == PairStatus.State.Syncing -> Hero(Mood.Busy, "Syncing$name",
-            "File ${status.done + 1} of ${status.total}\n${status.path}", if (status.total > 0) status.done.toFloat() / status.total else null)
+            "File ${status.done + 1} of ${status.total}\n${status.path}" + transfer(status), status.fraction)
         status.state == PairStatus.State.Stopped -> Hero(Mood.Problem, "Stopped to protect your files", status.error, null)
         status.state == PairStatus.State.Error -> Hero(Mood.Problem, "Something went wrong", status.error, null)
         status.state == PairStatus.State.Offline -> Hero(Mood.Offline, "Offline", "Syncing resumes when the network is back.", null)
         status.lastSync == 0L -> Hero(Mood.Waiting, "Not synced yet", "The first sync starts in a moment.", null)
         else -> Hero(Mood.Good, "Up to date", "Last sync ${ago(status.lastSync, now)}", null)
     }
+}
+
+/** "34.0 MB of 96.0 MB" under the file name while a big file moves. */
+private fun transfer(status: PairStatus) =
+    if (status.size >= 1024 * 1024 && status.bytes > 0) "\n${bytes(status.bytes)} of ${bytes(status.size)}" else ""
+
+private fun bytes(n: Long) = when {
+    n >= 1L shl 30 -> "%.1f GB".format(n / 1073741824.0)
+    n >= 1L shl 20 -> "%.1f MB".format(n / 1048576.0)
+    else -> "${n / 1024} kB"
 }
 
 // ---------------------------------------------------------------- home
@@ -147,7 +157,7 @@ private fun PairRow(pair: SyncPair, status: PairStatus, now: Long, shape: Shape,
     val c = MaterialTheme.colorScheme
     val hero = heroOf(pair, status, now, named = false)
     val (dot, line) = when (hero.mood) {
-        Mood.Busy -> c.primary to if (status.state == PairStatus.State.Syncing) "Syncing ${status.done} of ${status.total}" else "Checking for changes"
+        Mood.Busy -> c.primary to if (status.state == PairStatus.State.Syncing) "File ${status.done + 1} of ${status.total}" + transfer(status).replace('\n', ' ') else "Checking for changes"
         Mood.Good -> c.tertiary to "Up to date · ${ago(status.lastSync, now)}"
         Mood.Problem -> c.error to status.error
         else -> c.outline to hero.title

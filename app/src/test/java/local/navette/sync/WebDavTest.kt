@@ -65,6 +65,14 @@ class WebDavTest {
         assertEquals(1, report.merged, report.error)
         assertEquals("ONE\ntwo\nTHREE\n", File(served, "Notes/Sub folder/Ça va.md").readText())
 
+        // A big file reports its bytes while it moves, up to its full size.
+        val big = File(vault, "big.bin").apply { writeBytes(ByteArray(3 * 1024 * 1024) { (it % 251).toByte() }) }
+        val seen = mutableListOf<Long>()
+        report = run(vault, state, dav(), Options(include, progress = { if (it.size > 0) seen += it.bytes }))
+        assertEquals(1, report.uploaded, report.error)
+        assertTrue(seen.size >= 3 && seen.last() == big.length(), "byte progress: $seen")
+        assertEquals(big.length(), File(served, "Notes/big.bin").length())
+
         File(served, "Notes/Deep/Down/here #1.txt").delete()
         report = run(vault, state, dav(), Options(include))
         assertTrue(report.deletedHere == 1 && !File(vault, "Deep/Down/here #1.txt").exists(), "deleted on the server")
