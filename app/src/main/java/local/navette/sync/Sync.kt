@@ -438,6 +438,11 @@ private fun both(
     vault: File, baseDir: File, path: String, file: File, r: RemoteFile, state: MutableMap<String, Entry>, report: Report,
     remote: Remote, saveBase: (String, ByteArray) -> Unit, partFor: (File) -> File, meter: (Long) -> Unit,
 ) {
+    // Never synced before (a new device or pair): this side's copy may be stale, as Round Sync's
+    // were, so the server's version stays the file and this one is kept beside it. With a
+    // history, both sides really edited it: this side's version goes up, the server's beside it.
+    val known = path in state
+    val keptHere = "this device's version kept as "
     if (file.length() > TEXT_LIMIT || r.size > TEXT_LIMIT) {
         // Too big to merge: compare, and keep both when they differ.
         val part = partFor(file)
@@ -448,6 +453,13 @@ private fun both(
             return
         }
         val copy = conflictName(path)
+        if (!known) {
+            if (!file.renameTo(File(vault, copy)) || !part.renameTo(file)) throw IOException("could not write $copy")
+            report.events += Event(Event.Kind.Conflict, path, keptHere + copy)
+            state[path] = withStamp(file, sha256File(file), etag)
+            report.conflicts++
+            return
+        }
         if (!part.renameTo(File(vault, copy))) throw IOException("could not write $copy")
         report.events += Event(Event.Kind.Conflict, path, "server version kept as $copy")
         val newEtag = remote.putFile(path, file, etag, meter)
@@ -476,6 +488,14 @@ private fun both(
         saveBase(path, data)
         report.merged++
         report.events += Event(Event.Kind.Merged, path, "changed on both sides, merged")
+    } else if (!known) {
+        val copy = conflictName(path)
+        writeFile(File(vault, copy), mine)
+        writeFile(file, theirs)
+        report.events += Event(Event.Kind.Conflict, path, keptHere + copy)
+        state[path] = withStamp(file, sha256(theirs), etag)
+        saveBase(path, theirs)
+        report.conflicts++
     } else {
         // Keep both: the server's version beside this one, which goes up as the file.
         val copy = conflictName(path)

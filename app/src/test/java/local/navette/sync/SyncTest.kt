@@ -71,6 +71,21 @@ class SyncTest {
     }
 
     @Test
+    fun aStaleCopyNeverWinsOnTheFirstSync() {
+        val remote = MemoryRemote(visible)
+        write("Note.md", "old copy\n")
+        remote.set("Note.md", "newer on the server\n")
+        val report = run(vault, state, remote, options)
+        assertEquals(1, report.conflicts)
+        assertEquals("newer on the server\n", read("Note.md"), "the server's version stays the file")
+        assertEquals("newer on the server\n", remote.files.getValue("Note.md").first, "and is not replaced")
+        val copy = vault.list()!!.single { it.startsWith("Note (conflict ") }
+        assertEquals("old copy\n", read(copy), "this device's version is kept beside it")
+        run(vault, state, remote, options)
+        assertTrue(remote.files.keys.any { it.startsWith("Note (conflict ") }, "the copy goes up next time")
+    }
+
+    @Test
     fun syncsBothWays() {
         val remote = MemoryRemote(visible)
         write("Here.md", "local\n")

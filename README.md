@@ -17,6 +17,8 @@ Android and AndroidX libraries.
   sync, so only what changed moves, in the right direction.
 - A text file changed on both sides is merged line by line. If both changed the same lines,
   the server's version is kept beside yours as `name (conflict DATE).ext`.
+  A file that differs on both sides before Navette has ever synced it (a new pair or device)
+  keeps the server's version, with yours beside it, so a stale copy never replaces a newer one.
 - A file deleted on one side is deleted on the other. On the phone it goes to Navette's trash
   (`Android/data/local.navette.android/files/Trash`) and stays there for 30 days. If one run
   would delete more than a quarter of the files, it stops and waits for you to tap **Force**.
