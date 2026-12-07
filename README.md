@@ -8,6 +8,8 @@ edit on both sides is merged line by line, or both versions are kept.
 It needs no Google services: it runs on LineageOS with or without microG, and uses only
 Android and AndroidX libraries.
 
+<img src="docs/screenshot.png" alt="Navette for Android" width="360">
+
 ## How it syncs
 
 - Each pair links a folder on the phone with a folder on the server. A background service
