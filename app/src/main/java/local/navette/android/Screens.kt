@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import local.navette.sync.Conflict
 
 /** What the hero card says about one pair. */
 private data class Hero(val mood: Mood, val title: String, val body: String, val progress: Float?)
@@ -135,6 +136,7 @@ fun HomeScreen(go: (Screen) -> Unit) {
     val status by Hub.status.collectAsStateWithLifecycle()
     val online by Hub.online.collectAsStateWithLifecycle()
     val log by Journal.entries.collectAsStateWithLifecycle()
+    val conflicts by Hub.conflicts.collectAsStateWithLifecycle()
     val now = now()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -185,7 +187,7 @@ fun HomeScreen(go: (Screen) -> Unit) {
             if (config.pairs.isNotEmpty()) item(key = "folders") { SectionTitle("Folders") }
             items(config.pairs.size, key = { "pair-" + config.pairs[it].name }) { index ->
                 val pair = config.pairs[index]
-                PairRow(pair, status[pair.name] ?: PairStatus(), now, segment(index, config.pairs.size),
+                PairRow(pair, status[pair.name] ?: PairStatus(), conflicts[pair.name].orEmpty().size, now, segment(index, config.pairs.size),
                     Modifier.padding(bottom = 2.dp).animateItem()) { go(Screen.Pair(pair.name)) }
             }
             item(key = "activity") { SectionTitle("Activity") }
@@ -202,7 +204,7 @@ fun HomeScreen(go: (Screen) -> Unit) {
 /** A pair in the home list: folder badge, name, where it syncs, its state and progress. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PairRow(pair: SyncPair, status: PairStatus, now: Long, shape: Shape, modifier: Modifier, onClick: () -> Unit) {
+private fun PairRow(pair: SyncPair, status: PairStatus, conflicts: Int, now: Long, shape: Shape, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val hero = heroOf(pair, status, now, named = false)
     val (dot, line) = when (hero.mood) {
@@ -228,6 +230,13 @@ private fun PairRow(pair: SyncPair, status: PairStatus, now: Long, shape: Shape,
                         Text(line, style = MaterialTheme.typography.labelLarge, color = if (hero.mood == Mood.Problem) c.error else c.onSurface,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (conflicts > 0) {
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Sym(R.drawable.sym_file_copy_fill1, null, Modifier.size(16.dp), tint = c.tertiary)
+                            Spacer(Modifier.width(6.dp))
+                            Text(conflictCount(conflicts), style = MaterialTheme.typography.labelLarge, color = c.tertiary)
+                        }
+                    }
                 }
                 Sym(R.drawable.sym_chevron_right, null, tint = c.onSurfaceVariant)
             }
@@ -248,9 +257,12 @@ fun PairScreen(name: String, go: (Screen) -> Unit, back: () -> Unit) {
     val config by Hub.config.collectAsStateWithLifecycle()
     val status by Hub.status.collectAsStateWithLifecycle()
     val log by Journal.entries.collectAsStateWithLifecycle()
+    val conflicts by Hub.conflicts.collectAsStateWithLifecycle()
     val now = now()
     val context = androidx.compose.ui.platform.LocalContext.current
     val pair = config.pairs.firstOrNull { it.name == name } ?: return back()
+    val pending = conflicts[name].orEmpty()
+    var settle by remember { mutableStateOf<Pair<Conflict, Boolean>?>(null) } // a conflict, and whether to use the copy
     val state = status[name] ?: PairStatus()
     val hero = heroOf(pair, state, now, named = false)
     var confirmRemove by remember { mutableStateOf(false) }
@@ -295,6 +307,14 @@ fun PairScreen(name: String, go: (Screen) -> Unit, back: () -> Unit) {
                     }
                 }
             }
+            if (pending.isNotEmpty()) {
+                item(key = "conflicts") { SectionTitle(conflictCount(pending.size)) }
+                items(pending.size, key = { "conflict-" + pending[it].copy }) { index ->
+                    ConflictRow(pending[index], segment(index, pending.size), Modifier.padding(bottom = 2.dp).animateItem()) { useCopy ->
+                        settle = pending[index] to useCopy
+                    }
+                }
+            }
             item(key = "title") { SectionTitle("Activity") }
             val mine = log.filter { it.pair == name }
             if (state.state == PairStatus.State.Syncing) item(key = "now") { NowRow(null, state, segment(0, 1), Modifier.padding(bottom = 2.dp)) }
@@ -310,6 +330,21 @@ fun PairScreen(name: String, go: (Screen) -> Unit, back: () -> Unit) {
             confirmButton = { TextButton(onClick = { confirmRemove = false; Hub.removePair(name); back() }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } })
     }
+    settle?.let { (conflict, useCopy) ->
+        val copy = conflict.copy.substringAfterLast('/')
+        val original = conflict.original.substringAfterLast('/')
+        AlertDialog(onDismissRequest = { settle = null },
+            icon = { Sym(R.drawable.sym_file_copy_fill1, null) },
+            title = { Text(if (useCopy) "Use the copy?" else "Keep the file?") },
+            text = {
+                Text(if (useCopy) "“$copy” takes the place of “$original”, which goes to Navette's trash. The next sync " +
+                    "carries this to the server and your other devices."
+                else "“$original” stays as it is and the copy goes to Navette's trash. The next sync deletes the copy " +
+                    "on the server and your other devices.")
+            },
+            confirmButton = { TextButton(onClick = { settle = null; Hub.resolve(name, conflict, useCopy) }) { Text(if (useCopy) "Use copy" else "Keep file") } },
+            dismissButton = { TextButton(onClick = { settle = null }) { Text("Cancel") } })
+    }
     if (confirmForce) {
         AlertDialog(onDismissRequest = { confirmForce = false },
             icon = { Sym(R.drawable.sym_warning, null) },
@@ -317,5 +352,34 @@ fun PairScreen(name: String, go: (Screen) -> Unit, back: () -> Unit) {
             text = { Text("${state.error.substringBefore(". Check")}. Check both sides first: the deletions will be carried out.") },
             confirmButton = { TextButton(onClick = { confirmForce = false; Hub.syncNow(name, force = true) }) { Text("Sync anyway") } },
             dismissButton = { TextButton(onClick = { confirmForce = false }) { Text("Cancel") } })
+    }
+}
+
+private fun conflictCount(count: Int) = if (count == 1) "1 conflict to settle" else "$count conflicts to settle"
+
+/** A conflict copy waiting to be settled: which file it belongs to, and the two ways out. */
+@Composable
+private fun ConflictRow(conflict: Conflict, shape: Shape, modifier: Modifier = Modifier, settle: (useCopy: Boolean) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Surface(modifier.fillMaxWidth(), shape = shape, color = c.surfaceContainer) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Badge(R.drawable.sym_file_copy_fill1, c.tertiaryContainer, c.onTertiaryContainer)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(conflict.copy.substringAfterLast('/'), style = MaterialTheme.typography.bodyLarge, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    Text("Another version of ${conflict.original.substringAfterLast('/')}", style = MaterialTheme.typography.bodyMedium,
+                        color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    conflict.copy.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }?.let {
+                        Text(it, style = MaterialTheme.typography.labelMedium, color = c.outline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = { settle(false) }) { Text("Keep file") }
+                FilledTonalButton(onClick = { settle(true) }) { Text("Use copy") }
+            }
+        }
     }
 }

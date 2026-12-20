@@ -14,10 +14,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import local.navette.sync.Conflict
+import local.navette.sync.Event
 import local.navette.sync.Options
 import local.navette.sync.Progress
 import local.navette.sync.WebDav
+import local.navette.sync.conflicts
 import local.navette.sync.included
+import local.navette.sync.resolveConflict
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -55,6 +59,10 @@ object Hub {
     val status: StateFlow<Map<String, PairStatus>> = _status
     private val _online = MutableStateFlow(true)
     val online: StateFlow<Boolean> = _online
+    // Each pair's conflict copies waiting to be settled, found again after each of its runs.
+    private val _conflicts = MutableStateFlow<Map<String, List<Conflict>>>(emptyMap())
+    val conflicts: StateFlow<Map<String, List<Conflict>>> = _conflicts
+    private val loggedLinks = mutableMapOf<String, List<String>>() // per pair: links already in the log
     private val workers = mutableMapOf<String, Worker>()
     private var watching = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -67,6 +75,29 @@ object Hub {
         Journal.init(app)
         _config.value = Store.load(app)
         _status.value = _config.value.pairs.associate { it.name to PairStatus(if (it.paused) PairStatus.State.Paused else PairStatus.State.Idle) }
+        scope.launch { _config.value.pairs.forEach(::findConflicts) }
+    }
+
+    private fun findConflicts(pair: SyncPair) {
+        val found = runCatching { conflicts(File(pair.local), include(pair)) }.getOrDefault(emptyList())
+        _conflicts.update { it + (pair.name to found) }
+    }
+
+    /**
+     * Settles a conflict here: keeps the file (the copy goes) or puts the copy in its place.
+     * What goes is moved to Navette's trash; the sync that follows carries it to the server.
+     */
+    fun resolve(name: String, conflict: Conflict, useCopy: Boolean) {
+        val pair = _config.value.pairs.firstOrNull { it.name == name } ?: return
+        scope.launch {
+            try {
+                resolveConflict(File(pair.local), conflict, useCopy) { file, path -> Trash.move(app, name, file, path) }
+            } catch (failure: Exception) {
+                Journal.add(name, listOf(Event(Event.Kind.Error, conflict.copy, failure.message ?: failure.toString())))
+            }
+            findConflicts(pair)
+            if (!pair.paused) syncNow(name)
+        }
     }
 
     /** Called by the service: watch every pair and the network. */
@@ -162,7 +193,9 @@ object Hub {
         }
         if (previousName != null && previousName != pair.name) {
             Store.stateDir(app, previousName).renameTo(Store.stateDir(app, pair.name))
+            _conflicts.update { it - previousName }
         }
+        scope.launch { findConflicts(pair) }
         syncNow(pair.name)
     }
 
@@ -171,6 +204,7 @@ object Hub {
         saveConfig { c -> c.copy(pairs = c.pairs.filter { it.name != name }) }
         Store.stateDir(app, name).deleteRecursively()
         Journal.forget(name)
+        _conflicts.update { it - name }
     }
 
     fun saveAccount(account: Account, password: String) {
@@ -180,6 +214,9 @@ object Hub {
     }
 
     fun include(pair: SyncPair): (String) -> Boolean = { included(it, pair.hidden, pair.ignore) }
+
+    /** The rules [include] follows for a pair, as text: equal keys, equal choices. */
+    private fun filterKey(pair: SyncPair) = (listOf(if (pair.hidden) "hidden" else "visible") + pair.ignore).joinToString("\n")
 
     /** One pair's watcher, timers and runs. */
     private class Worker(val pair: SyncPair) {
@@ -250,10 +287,11 @@ object Hub {
             }
             val stateDir = Store.stateDir(app, name)
             val remote = WebDav(account.urlFor(pair.remote), account.user, password, include(pair))
-                .apply { useListingCache(File(stateDir, "listing.json")) }
+                .apply { useListingCache(File(stateDir, "listing.json"), filterKey(pair)) }
             val report = local.navette.sync.run(File(pair.local), stateDir, remote, Options(
                 include = include(pair),
                 allowMassDelete = force,
+                identity = pair.local + "\n" + account.urlFor(pair.remote).trimEnd('/'),
                 trash = { file, path -> Trash.move(app, name, file, path) },
                 progress = { p ->
                     p.event?.let { Journal.add(name, listOf(it)) } // live, file by file
@@ -263,6 +301,14 @@ object Hub {
                     }
                 },
             ))
+            Journal.add(name, report.notices.map { Event(Event.Kind.Info, "", it) })
+            // Symbolic links are left out on every run: each goes in the log once.
+            synchronized(loggedLinks) {
+                val logged = loggedLinks[name].orEmpty()
+                Journal.add(name, report.links.filter { it !in logged }.map { Event(Event.Kind.Info, it, "symbolic link, not synced") })
+                if (report.error.isEmpty() || report.links.isNotEmpty()) loggedLinks[name] = report.links.toList()
+            }
+            findConflicts(pair)
             setStatus(name) {
                 when {
                     report.massDelete -> it.copy(state = PairStatus.State.Stopped, error = report.error)

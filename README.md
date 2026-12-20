@@ -21,9 +21,22 @@ Android and AndroidX libraries.
   the server's version is kept beside yours as `name (conflict DATE).ext`.
   A file that differs on both sides before Navette has ever synced it (a new pair or device)
   keeps the server's version, with yours beside it, so a stale copy never replaces a newer one.
+- Each conflict copy gets its own name and syncs like any file, so it can be settled on any
+  device. A pair's screen lists the copies waiting: **Keep file** drops the copy, **Use copy**
+  puts it in the file's place; what goes is moved to Navette's trash.
 - A file deleted on one side is deleted on the other. On the phone it goes to Navette's trash
-  (`Android/data/local.navette.android/files/Trash`) and stays there for 30 days. If one run
-  would delete more than a quarter of the files, it stops and waits for you to tap **Force**.
+  (`Android/data/local.navette.android/files/Trash`) and stays there for 30 days, and a folder
+  the server emptied goes too. A folder deleted on the phone is deleted on the server after its
+  files, unless it still holds something there (such as a file this pair leaves out). If one
+  run would delete more than a quarter of the files, or every file of one side (an emptied
+  folder), it stops and waits for you to tap **Force**.
+- A file edited while a sync runs keeps the edit and syncs on the next run. A folder or file
+  that cannot be read is left alone on both sides and reported, never taken for deleted.
+- Changing a pair's folders makes its next sync start over: both sides are compared and nothing
+  is deleted. Changing hidden files or the patterns never deletes the files they now leave out.
+- Symbolic links are never followed or synced, like in the Nextcloud client: each one is named
+  in the activity once, nothing is written through it, and what it points to is never deleted.
+- Names from the server that would lead outside the folder (`..`) are refused.
 - Files of any size: transfers stream to and from storage (downloads land in a
   `.navette.part` file first), and on Nextcloud a quiet check is a single request.
 - Hidden files and folders are left out unless the pair includes them; editor leftovers
@@ -41,8 +54,8 @@ Android and AndroidX libraries.
 
 The home screen shows what Navette is doing (with a progress bar while it syncs), the pairs,
 and the activity, file by file as it happens, grouped by day and coloured by kind. A pair's
-screen syncs it now, pauses or resumes it, forces past the mass-delete guard, and shows its
-history. The app follows Material 3 Expressive in the phone's own colours.
+screen syncs it now, pauses or resumes it, forces past the mass-delete guard, lists the
+conflict copies to settle, and shows its history. The app follows Material 3 Expressive in the phone's own colours.
 
 ## Installing
 

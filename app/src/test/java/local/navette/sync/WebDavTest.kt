@@ -38,7 +38,7 @@ class WebDavTest {
         val state = File(root, "state")
         val include: Filter = { included(it, hidden = false, ignore = emptyList()) }
         fun dav() = WebDav("http://127.0.0.1:$port/remote.php/dav/files/me/Notes", "me", "secret", include)
-            .apply { useListingCache(File(state, "listing.json")) }
+            .apply { useListingCache(File(state, "listing.json"), "visible") }
         File(served, "Notes/Sub folder").mkdirs()
         File(served, "Notes/Sub folder/Ça va.md").writeText("server\n")
         File(vault, "Deep/Down").mkdirs()
@@ -76,5 +76,40 @@ class WebDavTest {
         File(served, "Notes/Deep/Down/here #1.txt").delete()
         report = run(vault, state, dav(), Options(include))
         assertTrue(report.deletedHere == 1 && !File(vault, "Deep/Down/here #1.txt").exists(), "deleted on the server")
+
+        // A folder deleted here goes on the server too; one holding a file left out here stays.
+        File(vault, "Gone/Deep").mkdirs()
+        File(vault, "Gone/Deep/a.md").writeText("a\n")
+        File(vault, "Held").mkdirs()
+        File(vault, "Held/b.md").writeText("b\n")
+        run(vault, state, dav(), Options(include))
+        File(served, "Notes/Held/.hidden").writeText("left out here\n")
+        File(vault, "Gone").deleteRecursively()
+        File(vault, "Held").deleteRecursively()
+        report = run(vault, state, dav(), Options(include))
+        assertEquals("", report.error)
+        assertTrue(!File(served, "Notes/Gone").exists(), "a folder deleted here is deleted on the server")
+        assertTrue(File(served, "Notes/Held/.hidden").exists() && !File(served, "Notes/Held/b.md").exists(),
+            "a folder with a file left out here stays on the server")
+    }
+
+    @Test
+    fun aNewIgnoreRuleDeletesNothing() {
+        val vault = File(root, "vault")
+        val state = File(root, "state")
+        fun dav(ignore: List<String>) = WebDav("http://127.0.0.1:$port/remote.php/dav/files/me/Notes", "me", "secret",
+            { included(it, false, ignore) }).apply { useListingCache(File(state, "listing.json"), ignore.joinToString("\n")) }
+        File(served, "Notes/Sub").mkdirs()
+        File(vault, "Sub").mkdirs()
+        File(vault, "Sub/keep.md").writeText("keep\n")
+        File(vault, "Sub/scratch.tmp").writeText("scratch\n")
+        File(vault, "top.md").writeText("top\n")
+        run(vault, state, dav(emptyList()), Options({ included(it, false, emptyList()) }))
+        run(vault, state, dav(emptyList()), Options({ included(it, false, emptyList()) })) // the listing is cached
+        File(vault, "Sub/scratch.tmp").delete()
+        val ignore = listOf("*.tmp")
+        val report = run(vault, state, dav(ignore), Options({ included(it, false, ignore) }))
+        assertEquals("", report.error)
+        assertTrue(File(served, "Notes/Sub/scratch.tmp").exists(), "an ignored file stays on the server")
     }
 }

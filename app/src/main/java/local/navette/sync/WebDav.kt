@@ -50,14 +50,20 @@ class WebDav(url: String, private val user: String, private val password: String
     // The path part of the URL, decoded, as servers echo it back in hrefs.
     private val prefix = "/" + base.pathSegments.filter { it.isNotEmpty() }.joinToString("/")
     private var cacheFile: File? = null
+    private var cacheKey = ""
 
     /**
      * Remember the listing in [file] and, on Nextcloud (whose folder ETags change whenever
      * anything inside changes), only look inside folders whose ETag moved: a quiet check is one
-     * request instead of one per folder.
+     * request instead of one per folder. [filterKey] names the rules behind `include` (hidden
+     * files, ignore patterns): a listing made for another address or under other rules is never
+     * reused.
      */
-    fun useListingCache(file: File) {
-        if ("/remote.php/" in base.encodedPath) cacheFile = file
+    fun useListingCache(file: File, filterKey: String) {
+        if ("/remote.php/" in base.encodedPath) {
+            cacheFile = file
+            cacheKey = "$base\n$filterKey"
+        }
     }
 
     private fun urlFor(path: String): HttpUrl {
@@ -140,12 +146,15 @@ class WebDav(url: String, private val user: String, private val password: String
         val previous = loadListing()
         val current = sortedMapOf<String, FolderListing>()
         val out = mutableListOf<RemoteFile>()
-        // A folder whose ETag did not move is taken whole from the last listing, subfolders included.
+        // A folder whose ETag did not move is taken whole from the last listing, subfolders included,
+        // and checked against the rules again: a file left out now must never look deleted here.
         fun reuse(folder: String) {
             val entry = previous.getValue(folder)
-            current[folder] = entry
-            out += entry.files
-            for ((sub, _) in entry.folders) if (sub in previous) reuse(sub)
+            val files = entry.files.filter { include(it.path) }
+            val folders = entry.folders.filter { include("${it.first}/") }
+            current[folder] = FolderListing(entry.etag, files, folders)
+            out += files
+            for ((sub, _) in folders) if (sub in previous) reuse(sub)
         }
         // Depth 1, folder by folder: servers like Nextcloud refuse "infinity".
         val folders = ArrayDeque<Pair<String, String>>().apply { add("" to "") }
@@ -163,7 +172,9 @@ class WebDav(url: String, private val user: String, private val password: String
                     etag = item.etag // the folder itself
                     continue
                 }
-                if (item.path.isEmpty() || !include(if (item.folder) "${item.path}/" else item.path)) continue
+                // Never a name that leads outside the folder ("..") or into a part of it not asked for.
+                if (!safePath(item.path) || (folder.isNotEmpty() && !item.path.startsWith("$folder/")) ||
+                    !include(if (item.folder) "${item.path}/" else item.path)) continue
                 if (item.folder) {
                     subfolders += item.path to item.etag
                     folders += item.path to item.etag
@@ -178,11 +189,14 @@ class WebDav(url: String, private val user: String, private val password: String
         return out
     }
 
+    /** The listing saved for this address and these rules, or nothing (older Navette kept no key). */
     private fun loadListing(): Map<String, FolderListing> {
         val file = cacheFile ?: return emptyMap()
         if (!file.exists()) return emptyMap()
         return try {
-            val root = JSONObject(file.readText())
+            val top = JSONObject(file.readText())
+            if (top.optInt("version") != 2 || top.optString("key") != cacheKey) return emptyMap()
+            val root = top.getJSONObject("folders")
             root.keys().asSequence().associateWith { folder ->
                 val entry = root.getJSONObject(folder)
                 val files = entry.optJSONArray("files") ?: JSONArray()
@@ -209,7 +223,7 @@ class WebDav(url: String, private val user: String, private val password: String
                 .put("files", JSONArray(entry.files.map { JSONObject().put("path", it.path).put("etag", it.etag).put("size", it.size) }))
                 .put("folders", JSONArray(entry.folders.map { JSONObject().put("path", it.first).put("etag", it.second) })))
         }
-        writeFile(file, root.toString().toByteArray())
+        writeFile(file, JSONObject().put("version", 2).put("key", cacheKey).put("folders", root).toString().toByteArray())
     }
 
     override fun get(path: String): Pair<ByteArray, String> {
@@ -274,6 +288,28 @@ class WebDav(url: String, private val user: String, private val password: String
 
     override fun putFile(path: String, source: File, ifMatch: String, onBytes: (Long) -> Unit) =
         upload(path, { CountingBody(source, onBytes) }, ifMatch)
+
+    override fun removeFolder(path: String): Boolean {
+        // Look first, without the pair's rules: a folder that still holds anything (a file left
+        // out here, another device's new file) stays. The DELETE is guarded by the folder's ETag,
+        // which changes as soon as anything arrives in it.
+        val query = """<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getetag/></d:prop></d:propfind>"""
+        val items = request("PROPFIND", "$path/", query.toRequestBody(XML), mapOf("Depth" to "1")).use { response ->
+            if (response.code == 404) return true
+            if (response.code != 207) throw IOException("The server answered ${response.code} when looking into “$path”.")
+            parseMultistatus(response.body.string())
+        }
+        if (items.any { it.path != path }) return false
+        val etag = items.firstOrNull()?.etag ?: ""
+        val guard = if (etag.isEmpty()) emptyMap() else mapOf("If-Match" to "\"$etag\"")
+        request("DELETE", "$path/", headers = guard).use {
+            if (it.code == 412) return false
+            if (it.code != 204 && it.code != 200 && it.code != 404) {
+                throw IOException("Deleting the folder “$path” on the server failed (${it.code}).")
+            }
+        }
+        return true
+    }
 
     override fun remove(path: String, ifMatch: String) {
         request("DELETE", path, headers = mapOf("If-Match" to "\"$ifMatch\"")).use {

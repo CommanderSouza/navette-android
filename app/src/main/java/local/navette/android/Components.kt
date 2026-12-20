@@ -111,6 +111,7 @@ fun styleOf(kind: Event.Kind, created: Boolean): KindStyle {
         Event.Kind.Merged -> KindStyle(R.drawable.sym_merge, c.secondaryContainer, c.onSecondaryContainer, "Merged")
         Event.Kind.Conflict -> KindStyle(R.drawable.sym_file_copy_fill1, c.secondaryContainer, c.onSecondaryContainer, "Kept both")
         Event.Kind.Error -> KindStyle(R.drawable.sym_error_fill1, c.error, c.onError, "Error")
+        Event.Kind.Info -> KindStyle(R.drawable.sym_visibility_off, c.surfaceContainerHighest, c.onSurfaceVariant, "Not synced")
     }
 }
 
@@ -233,10 +234,16 @@ fun LogRow(entry: LogEntry, showPair: Boolean, shape: Shape, modifier: Modifier 
             Badge(style.icon, style.container, style.content)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val name = entry.path.substringAfterLast('/')
+                // A notice has no file: its text is the line.
+                val name = entry.path.substringAfterLast('/').ifEmpty { entry.detail }
                 val folder = entry.path.substringBeforeLast('/', "")
-                Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val what = if (entry.detail.isNotEmpty() && entry.kind != Event.Kind.DeletedHere) entry.detail else style.verb
+                Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = if (entry.path.isEmpty()) 3 else 1,
+                    overflow = TextOverflow.Ellipsis)
+                val what = when {
+                    entry.path.isEmpty() -> "Note"
+                    entry.detail.isNotEmpty() && entry.kind != Event.Kind.DeletedHere -> entry.detail
+                    else -> style.verb
+                }
                 Text(what, style = MaterialTheme.typography.bodyMedium, color = style.content.takeIf { entry.kind == Event.Kind.Error }
                     ?: MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val place = listOfNotNull(entry.pair.takeIf { showPair }, folder.ifEmpty { null }).joinToString(" › ")
