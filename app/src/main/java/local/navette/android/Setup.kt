@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -68,11 +67,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import local.escale.theme.rounded
 import local.navette.sync.WebDav
-import java.io.File
 
 // ---------------------------------------------------------------- account
 
@@ -106,19 +106,19 @@ fun AccountScreen(first: Boolean, onDone: () -> Unit, onBack: (() -> Unit)?) {
             }
             OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text("Server") },
                 leadingIcon = { Sym(R.drawable.sym_cloud) },
-                placeholder = { Text("cloud.example.org") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+                placeholder = { Text("cloud.example.org") }, singleLine = true, shape = rounded(16.dp),
                 supportingText = { Text("A Nextcloud server, or the full WebDAV address of a folder") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("User") }, singleLine = true,
-                leadingIcon = { Sym(R.drawable.sym_account_circle) }, shape = RoundedCornerShape(16.dp))
+                leadingIcon = { Sym(R.drawable.sym_account_circle) }, shape = rounded(16.dp))
             OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
                 label = { Text(if (current != null) "App password (empty keeps it)" else "App password") },
-                leadingIcon = { Sym(R.drawable.sym_block) }, shape = RoundedCornerShape(16.dp),
+                leadingIcon = { Sym(R.drawable.sym_block) }, shape = rounded(16.dp),
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 supportingText = { Text("Make one in the server's security settings") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             if (error.isNotEmpty()) {
-                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(16.dp)) {
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = rounded(16.dp)) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Sym(R.drawable.sym_error, null, tint = MaterialTheme.colorScheme.onErrorContainer)
                         Spacer(Modifier.width(12.dp))
@@ -127,7 +127,7 @@ fun AccountScreen(first: Boolean, onDone: () -> Unit, onBack: (() -> Unit)?) {
                 }
             }
             Button(enabled = !busy && server.isNotBlank() && user.isNotBlank(), modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(28.dp), onClick = {
+                shape = rounded(28.dp), onClick = {
                     busy = true
                     error = ""
                     scope.launch {
@@ -167,7 +167,7 @@ fun PermissionsCard(modifier: Modifier = Modifier) {
     val battery = remember(tick) { Permissions.battery(context) }
     val notifications = remember(tick) { Permissions.notifications(context) }
     if (files && battery && notifications) return
-    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
+    Card(modifier.fillMaxWidth(), shape = rounded(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(Modifier.padding(vertical = 12.dp)) {
             Text("Navette needs a few permissions", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -248,18 +248,18 @@ fun EditScreen(name: String?, onDone: (String?) -> Unit, back: () -> Unit) {
             }
             SectionTitle("Details")
             OutlinedTextField(pairName, { pairName = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
-                isError = pairName.isNotEmpty() && badName, shape = RoundedCornerShape(16.dp),
+                isError = pairName.isNotEmpty() && badName, shape = rounded(16.dp),
                 supportingText = { if (taken) Text("Another folder has this name") })
             OutlinedTextField(interval, { interval = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(),
-                label = { Text("Check the server every (seconds)") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+                label = { Text("Check the server every (seconds)") }, singleLine = true, shape = rounded(16.dp),
                 leadingIcon = { Sym(R.drawable.sym_schedule) },
                 supportingText = { Text("Changes on this phone sync right away; this is for changes on the server. At least 30.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             OutlinedTextField(ignore, { ignore = it }, Modifier.fillMaxWidth(), label = { Text("Leave out") },
-                placeholder = { Text("*.tmp, node_modules") }, shape = RoundedCornerShape(16.dp),
+                placeholder = { Text("*.tmp, node_modules") }, shape = rounded(16.dp),
                 leadingIcon = { Sym(R.drawable.sym_block) },
                 supportingText = { Text("Patterns separated by commas; * and ? match any text and any character") })
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Surface(shape = rounded(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                 ListItem(
                     headlineContent = { Text("Hidden files") },
                     supportingContent = { Text("Sync files and folders whose name starts with a dot") },
@@ -269,7 +269,7 @@ fun EditScreen(name: String?, onDone: (String?) -> Unit, back: () -> Unit) {
                 )
             }
             Button(onClick = save, enabled = valid, modifier = Modifier.fillMaxWidth().height(56.dp).padding(top = 4.dp),
-                shape = RoundedCornerShape(28.dp), contentPadding = ButtonDefaults.MediumContentPadding) {
+                shape = rounded(28.dp), contentPadding = ButtonDefaults.MediumContentPadding) {
                 Sym(R.drawable.sym_check_circle, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(if (existing == null) "Start syncing" else "Save", style = MaterialTheme.typography.titleMedium)
@@ -328,7 +328,7 @@ private fun RemoteBrowser(start: String, onPick: (String) -> Unit, onDismiss: ()
                     ListItem(headlineContent = { Text("Back to /${path.substringBeforeLast('/', "")}") },
                         leadingContent = { Sym(R.drawable.sym_arrow_back) },
                         colors = ListItemDefaults.colors(containerColor = c.surfaceContainerHigh),
-                        modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable { path = path.substringBeforeLast('/', "") })
+                        modifier = Modifier.clip(rounded(16.dp)).clickable { path = path.substringBeforeLast('/', "") })
                 }
                 when {
                     error.isNotEmpty() -> Text(error, Modifier.padding(16.dp), color = c.error)
@@ -341,7 +341,7 @@ private fun RemoteBrowser(start: String, onPick: (String) -> Unit, onDismiss: ()
                                 leadingContent = { Sym(R.drawable.sym_folder_fill1, tint = c.primary) },
                                 trailingContent = { Sym(R.drawable.sym_chevron_right) },
                                 colors = ListItemDefaults.colors(containerColor = c.surfaceContainerHigh),
-                                modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable { path = folder })
+                                modifier = Modifier.clip(rounded(16.dp)).clickable { path = folder })
                         }
                     }
                 }

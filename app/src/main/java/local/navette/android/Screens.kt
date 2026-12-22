@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,14 +28,13 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import local.navette.sync.Progress
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
@@ -55,7 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import local.escale.theme.rounded
 import local.navette.sync.Conflict
+import local.navette.sync.Progress
 
 /** What the hero card says about one pair. */
 private data class Hero(val mood: Mood, val title: String, val body: String, val progress: Float?)
@@ -286,13 +286,13 @@ fun PairScreen(name: String, go: (Screen) -> Unit, back: () -> Unit) {
             item(key = "actions") {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { Hub.syncNow(name) }, enabled = !pair.paused, modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(16.dp), contentPadding = ButtonDefaults.MediumContentPadding) {
+                        shape = rounded(16.dp), contentPadding = ButtonDefaults.MediumContentPadding) {
                         Sym(R.drawable.sym_sync, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Sync now")
                     }
                     FilledTonalButton(onClick = { Hub.setPaused(name, !pair.paused) }, modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(16.dp), contentPadding = ButtonDefaults.MediumContentPadding) {
+                        shape = rounded(16.dp), contentPadding = ButtonDefaults.MediumContentPadding) {
                         Sym(if (pair.paused) R.drawable.sym_play_arrow else R.drawable.sym_pause, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(if (pair.paused) "Resume" else "Pause")
@@ -300,7 +300,7 @@ fun PairScreen(name: String, go: (Screen) -> Unit, back: () -> Unit) {
                 }
                 if (state.state == PairStatus.State.Stopped) {
                     OutlinedButton(onClick = { confirmForce = true }, Modifier.fillMaxWidth().padding(top = 8.dp),
-                        shape = RoundedCornerShape(16.dp)) {
+                        shape = rounded(16.dp)) {
                         Sym(R.drawable.sym_bolt, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Force the sync")

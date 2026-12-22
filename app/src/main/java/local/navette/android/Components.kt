@@ -51,9 +51,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import local.navette.sync.Event
 import java.util.Calendar
+import kotlinx.coroutines.delay
+import local.escale.theme.EscaleTheme
+import local.escale.theme.rounded
+import local.navette.sync.Event
 
 /** A Material Symbols (Rounded) icon from res/drawable/sym_*. */
 @Composable
@@ -151,7 +153,7 @@ fun HeroCard(mood: Mood, title: String, body: String, progress: Float?, modifier
     val spin = rememberInfiniteTransition(label = "spin")
     val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart), label = "angle")
     val iconAngle by spin.animateFloat(360f, 0f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "icon")
-    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
+    Card(modifier.fillMaxWidth(), shape = rounded(28.dp),
         colors = CardDefaults.cardColors(containerColor = animatedContainer, contentColor = content)) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -198,8 +200,8 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 /** Corners of one item in a segmented group: round at the ends, tight in between. */
 fun segment(index: Int, count: Int): Shape {
-    val big = 20.dp
-    val small = 4.dp
+    val big = EscaleTheme.scaled(20.dp)
+    val small = EscaleTheme.scaled(4.dp)
     return RoundedCornerShape(
         topStart = if (index == 0) big else small, topEnd = if (index == 0) big else small,
         bottomStart = if (index == count - 1) big else small, bottomEnd = if (index == count - 1) big else small,
