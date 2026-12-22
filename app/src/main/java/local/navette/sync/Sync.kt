@@ -14,9 +14,11 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
 
 /** Which relative paths take part ('/' separators). Folders are offered with a trailing '/'. */
 typealias Filter = (String) -> Boolean
@@ -89,12 +91,12 @@ class Report {
     val notices = mutableListOf<String>() // worth a line in the log, not errors
     val links = mutableListOf<String>() // symbolic links here, never followed or synced
     var error = "" // empty on success
-    var massDelete = false // stopped by the mass-delete guard
+    var massDelete = false // deletions wait for a forced sync (see allowMassDelete)
 }
 
 class Options(
     val include: Filter,
-    val allowMassDelete: Boolean = false, // otherwise more than a quarter of the files (and over 5) stops the run
+    val allowMassDelete: Boolean = false, // otherwise over a quarter of the files (and over 5) waits, an emptied side stops the run
     val trash: ((File, String) -> Boolean)? = null, // moves a file deleted on the server somewhere safe
     val dryRun: Boolean = false,
     // What the state belongs to (the local folder and the server's address): when it changes,
@@ -331,10 +333,24 @@ fun resolveConflict(local: File, conflict: Conflict, useCopy: Boolean, trash: ((
 }
 
 /** The sync state: per file, the hash and ETag both sides had after the last sync. */
-private data class Entry(val hash: String, val etag: String, val size: Long = -1, val mtime: Long = 0)
+private data class Entry(val hash: String, val etag: String, val size: Long = -1, val ctime: Long = 0)
 
-/** Size and modification time of a file, (-1, 0) when it is not there. */
-private fun stamp(file: File): Pair<Long, Long> = if (file.exists()) file.length() to file.lastModified() else -1L to 0L
+/**
+ * Size and change time of a file, (-1, 0) when it is not there. Not the modification time: some
+ * phones keep the old one when an app saves by renaming a new file over the old, so an edit of
+ * the same length would never be seen. The change time moves with every write and rename.
+ */
+private fun stamp(file: File): Pair<Long, Long> = try {
+    changeTime(file)
+} catch (_: IOException) {
+    -1L to 0L
+}
+
+/** Size and change time in nanoseconds. The app sets Android's own call: Java's gives whole seconds there. */
+var changeTime: (File) -> Pair<Long, Long> = { file ->
+    val found = Files.readAttributes(file.toPath(), "unix:size,ctime")
+    found["size"] as Long to (found["ctime"] as FileTime).to(TimeUnit.NANOSECONDS)
+}
 
 private fun entry(stamped: Pair<Long, Long>, hash: String, etag: String) = Entry(hash, etag, stamped.first, stamped.second)
 
@@ -346,7 +362,7 @@ private fun loadState(file: File): Pair<MutableMap<String, Entry>, String> {
     val files = root.optJSONObject("files") ?: return out to root.optString("pair")
     for (path in files.keys()) {
         val item = files.optJSONObject(path) ?: continue
-        out[path] = Entry(item.optString("hash"), item.optString("etag"), item.optLong("size", -1), item.optLong("mtime"))
+        out[path] = Entry(item.optString("hash"), item.optString("etag"), item.optLong("size", -1), item.optLong("ctime"))
     }
     return out to root.optString("pair")
 }
@@ -355,7 +371,7 @@ private fun saveState(file: File, identity: String, state: Map<String, Entry>) {
     val files = JSONObject()
     for ((path, entry) in state) {
         files.put(path, JSONObject().put("hash", entry.hash).put("etag", entry.etag)
-            .put("size", entry.size).put("mtime", entry.mtime))
+            .put("size", entry.size).put("ctime", entry.ctime))
     }
     writeFile(file, JSONObject().put("version", 1).put("pair", identity).put("files", files).toString().toByteArray())
 }
@@ -385,7 +401,7 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
         // a missing folder (an unmounted card) would otherwise look like every file deleted.
         if (!vault.isDirectory) throw IOException("The local folder ${vault.path} is missing.")
         val local = sortedMapOf<String, String>() // path -> hash
-        val scanned = mutableMapOf<String, Pair<Long, Long>>() // path -> size, mtime
+        val scanned = mutableMapOf<String, Pair<Long, Long>>() // path -> size, change time
         // Folders (ending in '/') and files that could not be read: left alone on both sides, as
         // their files would otherwise look deleted.
         val unreadable = mutableListOf<String>()
@@ -422,13 +438,15 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
                     attributes.isSymbolicLink -> if (options.include(relative) || options.include("$relative/")) links += relative
                     attributes.isDirectory -> if (options.include("$relative/")) walk(child, "$relative/")
                     attributes.isRegularFile && options.include(relative) -> {
-                        // Same size and modification time as when last hashed: the hash still holds. The
+                        // Same size and change time as when last hashed: the hash still holds. The
                         // stamp is taken before reading, so an edit made while hashing is seen next time.
                         val stamped = stamp(child)
                         val known = state[relative]
-                        local[relative] = if (known != null && known.size == stamped.first && known.mtime == stamped.second &&
+                        local[relative] = if (known != null && known.size == stamped.first && known.ctime == stamped.second &&
                             known.hash.isNotEmpty()) known.hash else try {
-                            sha256File(child)
+                            sha256File(child).also {
+                                if (known != null && known.hash == it) state[relative] = entry(stamped, it, known.etag) // touched, not changed
+                            }
                         } catch (failure: IOException) {
                             if (child.exists()) unreadableHere(relative, failure.message ?: failure.toString())
                             continue
@@ -481,20 +499,28 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
             if (step != Step.None) plan += path to step
         }
         // Something wiping most files (a broken mount, an emptied folder) should not spread. A side
-        // that is empty while the last sync saw files is that case however few files there were.
+        // that is empty while the last sync saw files is that case however few files there were:
+        // nothing at all syncs then. Otherwise only the deletions wait, and everything else goes on,
+        // so a big clean-up never keeps an edit from the other devices.
         val total = maxOf(local.size, there.size)
         val emptied = state.size >= 2 && (local.isEmpty() || there.isEmpty()) && unreadable.isEmpty()
-        if (!options.allowMassDelete && deletions > 0 && (emptied || (deletions > 5 && deletions * 4 > total))) {
-            val why = when {
-                !emptied -> ""
-                local.isEmpty() -> " on the server, as the local folder is empty"
-                else -> " here, as the server's folder is empty"
-            }
+        if (!options.allowMassDelete && deletions > 0 && emptied) {
+            val why = if (local.isEmpty()) " on the server, as the local folder is empty" else " here, as the server's folder is empty"
             report.error = "Sync stopped: $deletions ${if (deletions == 1) "file" else "files"} would be deleted$why. " +
                 "Check both sides, then force the sync."
             report.massDelete = true
             return report
         }
+        // Deletions that wait keep waiting, also when new files make them a smaller share.
+        val heldMark = File(stateDir, "held")
+        val hold = !options.allowMassDelete && deletions > 5 && (deletions * 4 > total || heldMark.exists())
+        if (hold) {
+            plan.removeAll { it.second == Step.DeleteHere || it.second == Step.DeleteThere }
+            report.massDelete = true
+        }
+        if (!options.dryRun) if (hold) writeFile(heldMark, ByteArray(0)) else heldMark.delete()
+        val heldMessage = "$deletions files would be deleted, so they wait; everything else syncs. " +
+            "Check both sides, then force the sync."
 
         // A folder deleted here goes on the server too, after its files: only a folder whose files
         // were synced before ([deleted] holds those just deleted there), that is really missing here
@@ -533,6 +559,7 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
             for (folder in goneFolders(plan.filter { it.second == Step.DeleteThere }.map { it.first }.toSet())) {
                 report.events += Event(Event.Kind.DeletedThere, "$folder/", "would delete the folder on the server")
             }
+            if (hold) report.error = heldMessage
             tell(Progress(Progress.Phase.Done, plan.size, plan.size))
             return report
         }
@@ -607,7 +634,7 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
                         val etag = remote.getFile(path, part, meter).ifEmpty { there.getValue(path).etag }
                         val hash = sha256File(part)
                         unchangedSinceScan(path, part)
-                        val stamped = stamp(part) // a rename keeps size and modification time
+                        val stamped = stamp(part) // the rename changes the time, so the next scan hashes it once more
                         if (!part.renameTo(file)) throw IOException("could not write ${file.path}")
                         state[path] = entry(stamped, hash, etag)
                         saveBaseFile(path, file)
@@ -672,6 +699,7 @@ fun run(vault: File, stateDir: File, remote: Remote, options: Options): Report {
                 tell(Progress(Progress.Phase.Working, plan.size, plan.size, "$folder/", event))
             }
         }
+        if (hold && report.error.isEmpty()) report.error = heldMessage
         tell(Progress(Progress.Phase.Done, plan.size, plan.size))
     } catch (failure: Exception) {
         report.error = failure.message ?: failure.toString()

@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.system.ErrnoException
+import android.system.Os
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -20,6 +22,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import local.escale.integration.EscaleProvider
 import local.navette.sync.Conflict
+import local.navette.sync.changeTime
 import local.navette.sync.Event
 import local.navette.sync.Options
 import local.navette.sync.Progress
@@ -28,6 +31,7 @@ import local.navette.sync.conflicts
 import local.navette.sync.included
 import local.navette.sync.resolveConflict
 import java.io.File
+import java.io.IOException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicBoolean
@@ -79,6 +83,14 @@ object Hub {
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
+        changeTime = { file ->
+            val found = try {
+                Os.stat(file.path)
+            } catch (failure: ErrnoException) {
+                throw IOException(failure)
+            }
+            found.st_size to found.st_ctim.tv_sec * 1_000_000_000 + found.st_ctim.tv_nsec
+        }
         Journal.init(app)
         _config.value = Store.load(app)
         _status.value = _config.value.pairs.associate { it.name to PairStatus(if (it.paused) PairStatus.State.Paused else PairStatus.State.Idle) }
@@ -123,14 +135,17 @@ object Hub {
         watching = true
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private var validated = true
+
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                val now = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                if (now && !_online.value) {
-                    _online.value = true
-                    syncAll()
-                } else {
-                    _online.value = now
-                }
+                // Android's own check of the connection only says when to try again: a VPN or a
+                // filtering DNS can make it fail for good while the server is within reach.
+                val now = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val checked = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val back = (now && !_online.value) || (checked && !validated)
+                _online.value = now
+                validated = checked
+                if (back) syncAll()
             }
 
             override fun onLost(network: Network) {
@@ -138,7 +153,7 @@ object Hub {
             }
         }
         _online.value = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         connectivity.registerDefaultNetworkCallback(callback)
         networkCallback = callback
         Trash.purge(app)
@@ -279,6 +294,8 @@ object Hub {
             }
             try {
                 sync(force)
+            } catch (failure: Exception) {
+                setStatus(pair.name) { it.copy(state = PairStatus.State.Error, error = failure.message ?: failure.toString()) }
             } finally {
                 running.set(false)
             }

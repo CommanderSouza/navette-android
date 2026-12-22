@@ -27,9 +27,11 @@ Android and AndroidX libraries.
 - A file deleted on one side is deleted on the other. On the phone it goes to Navette's trash
   (`Android/data/local.navette.android/files/Trash`) and stays there for 30 days, and a folder
   the server emptied goes too. A folder deleted on the phone is deleted on the server after its
-  files, unless it still holds something there (such as a file this pair leaves out). If one
-  run would delete more than a quarter of the files, or every file of one side (an emptied
-  folder), it stops and waits for you to tap **Force**.
+  files, unless it still holds something there (such as a file this pair leaves out).
+- If one run would delete more than a quarter of the files, those deletions wait for you to tap
+  **Force the sync**, and everything else keeps syncing. If one side is empty, nothing syncs
+  until then. A notification tells you, as it does when a folder has failed to sync for half an
+  hour.
 - A file edited while a sync runs keeps the edit and syncs on the next run. A folder or file
   that cannot be read is left alone on both sides and reported, never taken for deleted.
 - Changing a pair's folders makes its next sync start over: both sides are compared and nothing

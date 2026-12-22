@@ -366,4 +366,39 @@ class SyncTest {
         report = run(vault, state, remote, Options(include = visible, allowMassDelete = true))
         assertTrue(report.deletedHere == 11 && !File(vault, "n0.md").exists(), "forced")
     }
+
+    /** An edit of the same length whose file keeps its old modification time is still seen. */
+    @Test fun editWithAnOldDateSyncs() {
+        val remote = MemoryRemote(visible)
+        write("fixed.csv", "Oven,2027-01\n")
+        run(vault, state, remote, options)
+        run(vault, state, remote, options)
+        val file = File(vault, "fixed.csv")
+        val time = file.lastModified()
+        write("fixed.csv.new", "Oven,2026-12\n")
+        File(vault, "fixed.csv.new").renameTo(file)
+        file.setLastModified(time)
+        val report = run(vault, state, remote, options)
+        assertTrue(report.uploaded == 1 && remote.files.getValue("fixed.csv").first == "Oven,2026-12\n", "an edit with an old date syncs")
+    }
+
+    /** Many deletions wait, and everything else syncs meanwhile. */
+    @Test fun deletionsWaitWhileTheRestSyncs() {
+        val remote = MemoryRemote(visible)
+        for (i in 0 until 12) write("n$i.md", "x\n")
+        run(vault, state, remote, options)
+        for (i in 0 until 6) remote.files.remove("n$i.md")
+        write("n11.md", "edited\n")
+        remote.set("n10.md", "from there\n")
+        var report = run(vault, state, remote, options)
+        assertTrue(report.massDelete && report.error.isNotEmpty() && report.deletedHere == 0 && File(vault, "n0.md").exists(), "deletions wait")
+        assertTrue(report.uploaded == 1 && report.downloaded == 1, "edits sync while deletions wait")
+        for (i in 0 until 40) write("m$i.md", "x\n")
+        report = run(vault, state, remote, options)
+        assertTrue(report.uploaded == 40 && report.deletedHere == 0, "new files sync, and the deletions still wait")
+        report = run(vault, state, remote, options)
+        assertTrue(report.massDelete && report.deletedHere == 0, "a smaller share does not let them through")
+        report = run(vault, state, remote, Options(include = visible, allowMassDelete = true))
+        assertTrue(report.deletedHere == 6 && report.error.isEmpty() && !File(vault, "n0.md").exists(), "forced, they go")
+    }
 }

@@ -16,8 +16,8 @@ android {
         applicationId = "local.navette.android"
         minSdk = 34
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.4.2"
+        versionCode = 11
+        versionName = "0.5.0"
     }
     signingConfigs {
         if (releaseKey.exists() && releasePassword.exists()) {

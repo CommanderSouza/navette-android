@@ -65,7 +65,7 @@ private fun heroOf(pair: SyncPair, status: PairStatus, now: Long, named: Boolean
         status.state == PairStatus.State.Listing -> Hero(Mood.Busy, "Checking$name", "Looking for changes on both sides", null)
         status.state == PairStatus.State.Syncing -> Hero(Mood.Busy, "Syncing$name",
             "File ${status.done + 1} of ${status.total}\n${status.path}" + transfer(status), status.fraction)
-        status.state == PairStatus.State.Stopped -> Hero(Mood.Problem, "Stopped to protect your files", status.error, null)
+        status.state == PairStatus.State.Stopped -> Hero(Mood.Problem, "Deletions wait for you", status.error, null)
         status.state == PairStatus.State.Error -> Hero(Mood.Problem, "Something went wrong", status.error, null)
         status.state == PairStatus.State.Offline -> Hero(Mood.Offline, "Offline", "Syncing resumes when the network is back.", null)
         status.lastSync == 0L -> Hero(Mood.Waiting, "Not synced yet", "The first sync starts in a moment.", null)
