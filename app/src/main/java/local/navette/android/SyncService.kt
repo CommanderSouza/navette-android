@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +17,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import local.escale.theme.EscaleTheme
 
 /**
  * Keeps Navette running, like the desktop's systemd service. A "special use" foreground
@@ -27,6 +29,7 @@ class SyncService : Service() {
     override fun onCreate() {
         super.onCreate()
         Hub.init(this)
+        EscaleTheme.load(this)
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Sync", NotificationManager.IMPORTANCE_MIN).apply {
             description = "Shows that Navette is keeping your folders in sync"
@@ -66,6 +69,7 @@ class SyncService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(EscaleTheme.colorScheme(this, resources.configuration.isNightModeActive).primary.toArgb())
             .setContentTitle("Navette")
             .setContentText(text)
             .setContentIntent(open)
