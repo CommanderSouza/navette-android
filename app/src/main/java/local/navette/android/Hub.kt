@@ -6,14 +6,19 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import local.escale.integration.EscaleProvider
 import local.navette.sync.Conflict
 import local.navette.sync.Event
 import local.navette.sync.Options
@@ -64,7 +69,9 @@ object Hub {
     val conflicts: StateFlow<Map<String, List<Conflict>>> = _conflicts
     private val loggedLinks = mutableMapOf<String, List<String>>() // per pair: links already in the log
     private val workers = mutableMapOf<String, Worker>()
-    private var watching = false
+    /** Whether the service is running and has the pairs watched. */
+    @Volatile var watching = false
+        private set
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     fun appContext(): Context = app
@@ -76,7 +83,16 @@ object Hub {
         _config.value = Store.load(app)
         _status.value = _config.value.pairs.associate { it.name to PairStatus(if (it.paused) PairStatus.State.Paused else PairStatus.State.Idle) }
         scope.launch { _config.value.pairs.forEach(::findConflicts) }
+        scope.launch { tellEscale() }
     }
+
+    /** Keeps Escale's widget current, at most twice a second during a run. */
+    @OptIn(FlowPreview::class)
+    private suspend fun tellEscale() =
+        combine(_config, _status, _online, _conflicts) { config, status, online, conflicts ->
+            // Not the bytes and path of the file being moved: the widget does not show them.
+            listOf(config, status.mapValues { (_, s) -> listOf(s.state, s.lastSync, s.error, s.done, s.total) }, online, conflicts)
+        }.distinctUntilChanged().sample(500).collect { EscaleProvider.changed(app) }
 
     private fun findConflicts(pair: SyncPair) {
         val found = runCatching { conflicts(File(pair.local), include(pair)) }.getOrDefault(emptyList())

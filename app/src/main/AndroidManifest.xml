@@ -25,7 +25,8 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -57,5 +58,11 @@
                 <action android:name="local.escale.THEME_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- The sync status widget in Escale, which it checks is really asking. -->
+        <provider
+            android:name="local.navette.android.ShareWithEscale"
+            android:authorities="${applicationId}.escale"
+            android:exported="true" />
     </application>
 </manifest>

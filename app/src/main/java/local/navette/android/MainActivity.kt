@@ -15,6 +15,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
@@ -25,12 +27,30 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import local.escale.theme.EscaleTheme
 
 class MainActivity : ComponentActivity() {
+    /** The pair Escale asked to see; read once by the UI. */
+    private val asked = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Hub.init(this)
         SyncService.start(this)
-        setContent { EscaleTheme { App() } }
+        if (savedInstanceState == null) openAsked(intent)
+        setContent { EscaleTheme { App(asked) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openAsked(intent)
+    }
+
+    private fun openAsked(intent: Intent?) {
+        if (intent?.action == ACTION_PAIR) asked.value = intent.getStringExtra("name")
+    }
+
+    companion object {
+        /** Escale's: opens the folder pair called `name`. */
+        const val ACTION_PAIR = "local.navette.action.PAIR"
     }
 }
 
@@ -66,13 +86,18 @@ private val ScreenSaver = listSaver<List<Screen>, String>(
 )
 
 @Composable
-fun App() {
+fun App(asked: MutableState<String?>) {
     val config by Hub.config.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var stack by rememberSaveable(stateSaver = ScreenSaver) { mutableStateOf(listOf<Screen>(Screen.Home)) }
     val go: (Screen) -> Unit = { stack = stack + it }
     val back: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) }
     BackHandler(enabled = stack.size > 1, onBack = back)
+    LaunchedEffect(asked.value) {
+        val name = asked.value ?: return@LaunchedEffect
+        asked.value = null
+        if (config.pairs.any { it.name == name }) stack = listOf(Screen.Home, Screen.Pair(name))
+    }
 
     if (config.account == null) {
         AccountScreen(first = true, onDone = { SyncService.start(context) }, onBack = null)

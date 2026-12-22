@@ -63,6 +63,9 @@ Releases are signed APKs attached to the repository's releases. With
 [Obtainium](https://github.com/ImranR98/Obtainium) or ObtainX, add
 `https://codeberg.org/souzaricardo/navette-android` to install it and get updates.
 
+With [Escale](https://git.disroot.org/souzaricardo/escale) as the launcher, the state of every folder and "Sync now" are
+also on the home screen. Only Escale can ask: Navette checks its signing certificate.
+
 ## Building
 
 The tools come from [mise](https://mise.jdx.dev) (`mise.toml`: Java 21 and Gradle) and the

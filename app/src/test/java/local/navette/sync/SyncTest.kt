@@ -54,7 +54,11 @@ class SyncTest {
 
     private val everything: Filter = { true }
 
-    private fun write(path: String, text: String) = File(vault, path).apply { parentFile?.mkdirs(); writeText(text) }
+    private var clock = 1_700_000_000_000
+
+    /** Each write a second later: two in one clock tick with equal sizes would look like no change. */
+    private fun write(path: String, text: String) =
+        File(vault, path).apply { parentFile?.mkdirs(); writeText(text); clock += 1000; setLastModified(clock) }
     private fun read(path: String) = File(vault, path).readText()
     private fun write(file: File, text: String) = file.apply { parentFile?.mkdirs(); writeText(text) }
 
