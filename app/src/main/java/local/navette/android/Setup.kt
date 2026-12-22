@@ -294,7 +294,7 @@ private fun Choice(icon: Int, title: String, value: String, shape: androidx.comp
         ListItem(
             headlineContent = { Text(value, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             overlineContent = { Text(title) },
-            leadingContent = { Badge(icon, c.primaryContainer, c.onPrimaryContainer, MaterialShapes.Square.toShape(), 44.dp, 24.dp) },
+            leadingContent = { Badge(icon, c.primaryContainer, c.onPrimaryContainer, rounded(13.dp), 44.dp, 24.dp) },
             trailingContent = { Text("Choose", color = c.primary, style = MaterialTheme.typography.labelLarge) },
             colors = ListItemDefaults.colors(containerColor = c.surfaceContainer),
         )
