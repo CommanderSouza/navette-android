@@ -43,11 +43,12 @@ git push origin main $tag; or exit 1
 # Codeberg only ever gets what Disroot has (see the Codeberg mirror rules).
 set cache $HOME/.local/state/codeberg-mirrors/navette-android.git
 if not test -d $cache
-    git clone -q --mirror https://git.disroot.org/souzaricardo/navette-android.git $cache
+    git clone -q --mirror ssh://git@git.disroot.org/souzaricardo/navette-android.git $cache
     # Codeberg's host keys are kept apart from ~/.ssh, as for every mirror cache.
     git -C $cache config core.sshCommand "ssh -o UserKnownHostsFile=$HOME/.local/state/codeberg-mirrors/known_hosts -o StrictHostKeyChecking=yes"
 end
-git -C $cache fetch -q --prune origin
+# Disroot asks for a login over HTTPS, so this reads it as every push does.
+git -C $cache -c core.sshCommand=ssh fetch -q --prune origin; or exit 1
 git -C $cache push -q git@codeberg.org:souzaricardo/navette-android.git main $tag; or exit 1
 
 set notes "Navette for Android $ver. Install or update with Obtainium/ObtainX, or download the APK below."
