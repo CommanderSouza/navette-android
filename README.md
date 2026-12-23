@@ -68,6 +68,10 @@ Releases are signed APKs attached to the repository's releases. With
 With [Escale](https://github.com/CommanderSouza/escale) as the launcher, the state of every folder and "Sync now" are
 also on the home screen. Only Escale can ask: Navette checks its signing certificate.
 
+Escale now syncs folders itself (Settings > Integrations > Folder sync). Its **Import from Navette**
+takes over this app's folder pairs (never the password); then uninstall Navette, so that the same
+folders are not synced twice.
+
 ## Building
 
 The tools come from [mise](https://mise.jdx.dev) (`mise.toml`: Java 21 and Gradle) and the
