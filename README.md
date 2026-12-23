@@ -2,7 +2,7 @@
 
 Navette keeps folders on an Android phone in two-way sync with a WebDAV server (Nextcloud,
 ownCloud and others) and reacts to every change, with the same rules as
-[Navette for the desktop](https://git.disroot.org/souzaricardo/navette). Nothing is lost: an
+[Navette for the desktop](https://github.com/CommanderSouza/navette). Nothing is lost: an
 edit on both sides is merged line by line, or both versions are kept.
 
 It needs no Google services: it runs on LineageOS with or without microG, and uses only
@@ -65,7 +65,7 @@ Releases are signed APKs attached to the repository's releases. With
 [Obtainium](https://github.com/ImranR98/Obtainium) or ObtainX, add
 `https://github.com/CommanderSouza/navette-android` to install it and get updates.
 
-With [Escale](https://git.disroot.org/souzaricardo/escale) as the launcher, the state of every folder and "Sync now" are
+With [Escale](https://github.com/CommanderSouza/escale) as the launcher, the state of every folder and "Sync now" are
 also on the home screen. Only Escale can ask: Navette checks its signing certificate.
 
 ## Building
@@ -95,7 +95,7 @@ of the GNU General Public License, version 3 or (at your option) any later versi
 
 Thanks to these open source projects:
 
-- [Navette](https://git.disroot.org/souzaricardo/navette) (GPL-3.0-or-later): the sync engine and its rules, ported from C++, and the test WebDAV server.
+- [Navette](https://github.com/CommanderSouza/navette) (GPL-3.0-or-later): the sync engine and its rules, ported from C++, and the test WebDAV server.
 - [Nextcloud desktop client](https://github.com/nextcloud/desktop) (GPL-2.0-or-later): the model for Navette's always-on two-way sync.
 - [OkHttp](https://github.com/square/okhttp) (Apache-2.0): the HTTP client behind WebDAV.
 - [Jetpack Compose and AndroidX](https://github.com/androidx/androidx) (Apache-2.0): the interface, with Material 3 Expressive.
