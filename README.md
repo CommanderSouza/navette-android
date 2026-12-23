@@ -63,7 +63,7 @@ conflict copies to settle, and shows its history. The app follows Material 3 Exp
 
 Releases are signed APKs attached to the repository's releases. With
 [Obtainium](https://github.com/ImranR98/Obtainium) or ObtainX, add
-`https://codeberg.org/souzaricardo/navette-android` to install it and get updates.
+`https://github.com/CommanderSouza/navette-android` to install it and get updates.
 
 With [Escale](https://git.disroot.org/souzaricardo/escale) as the launcher, the state of every folder and "Sync now" are
 also on the home screen. Only Escale can ask: Navette checks its signing certificate.
@@ -80,7 +80,7 @@ gradle assembleDebug       # app/build/outputs/apk/debug, installs as local.nave
 
 `fish tools/release.fish` publishes the version set in `app/build.gradle.kts`: it runs the
 tests, builds the APK signed with the release key from `~/.secrets`, tags it and attaches it to
-a release on Disroot and Codeberg.
+a release on Disroot and GitHub.
 
 The sync engine (`app/src/main/java/local/navette/sync`) is a port of the desktop's
 `src/sync.cpp`. A change to the sync rules is made in both projects.
